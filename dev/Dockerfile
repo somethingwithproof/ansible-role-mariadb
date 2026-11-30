@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2025-2026 Thomas Vincent <thomasvincent@gmail.com>
 # SPDX-License-Identifier: MIT
 
-FROM mariadb:13.0
+FROM mariadb:12.3
 
 LABEL maintainer="Thomas Vincent"
 LABEL description="MariaDB with Ansible role pre-configured"
