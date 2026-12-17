@@ -77,6 +77,10 @@ updates:
   # =============================================
   - package-ecosystem: "docker"
     directory: "/dev"
+    # The fixture tracks the MariaDB LTS line; take its patch releases only.
+    ignore:
+      - dependency-name: "mariadb"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
     cooldown:
       default-days: 7
     schedule:
