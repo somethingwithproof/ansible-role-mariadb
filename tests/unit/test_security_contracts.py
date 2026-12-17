@@ -3,7 +3,6 @@
 
 """Offline security contracts; no database or GitHub connection is used."""
 
-import json
 import os
 from pathlib import Path
 import subprocess
@@ -28,31 +27,10 @@ elif 'SHOW SLAVE STATUS' in query:
 elif 'SELECT COUNT(*)' in query:
     print('COUNT(*)\\n' + ('0' if case == 'missing_data' else '1'))
 """
-MOCK_GH = """#!/usr/bin/env python3
-import json
-import os
-import sys
-from pathlib import Path
-args = sys.argv[1:]
-case = os.environ.get('MOCK_CASE', 'SUCCESS')
-if args[:2] == ['pr', 'list']:
-    print(json.dumps([{
-        'number': 17, 'isDraft': False, 'mergeable': 'MERGEABLE',
-        'title': 'build(deps): bump example from 1.2.3 to 1.2.4',
-        'body': '', 'headRefName': 'dependabot/pip/example-1.2.4',
-        'headRefOid': 'a' * 40, 'isCrossRepository': False,
-    }]))
-elif args[:2] == ['pr', 'checks']:
-    print(json.dumps([] if case == 'empty' else [{'state': case}]))
-elif args[:2] == ['pr', 'merge']:
-    Path(os.environ['MOCK_MERGE_LOG']).write_text(json.dumps(args))
-else:
-    sys.exit(2)
-"""
 
 
 class SecurityContracts(unittest.TestCase):
-    """Protect credentials and preserve fail-closed test/merge behavior."""
+    """Protect credentials and preserve fail-closed test behavior."""
 
     def run_with_mocks(self, command, programs, case):
         """Execute real repository code with isolated command substitutes."""
@@ -62,13 +40,10 @@ class SecurityContracts(unittest.TestCase):
                 target = folder / name
                 target.write_text(source)
                 target.chmod(0o700)
-            log = folder / "merge.json"
             environment = {
                 **os.environ,
                 "PATH": str(folder) + os.pathsep + os.environ["PATH"],
                 "MOCK_CASE": case,
-                "MOCK_MERGE_LOG": str(log),
-                "GITHUB_REPOSITORY": "offline/fixture",
             }
             result = subprocess.run(
                 command,
@@ -78,7 +53,7 @@ class SecurityContracts(unittest.TestCase):
                 timeout=10,
                 check=False,
             )
-            return result, json.loads(log.read_text()) if log.exists() else []
+            return result
 
     def test_replication_results(self):
         """Only successful connections, status and data may produce success."""
@@ -90,7 +65,7 @@ class SecurityContracts(unittest.TestCase):
             "missing_data",
         ]:
             with self.subTest(case=case):
-                result, _ = self.run_with_mocks(
+                result = self.run_with_mocks(
                     command,
                     {"mysql": MOCK_MYSQL, "sleep": "#!/bin/sh\nexit 0\n"},
                     case,
@@ -103,31 +78,27 @@ class SecurityContracts(unittest.TestCase):
                     case == "success",
                 )
 
-    def test_merge_requires_checks_and_exact_commit(self):
-        """Exercise the actual workflow body, with no token or network."""
+    def test_merge_uses_pinned_shared_workflow(self):
+        """Auto-merge runs the shared workflow at a fixed commit, no secrets.
+
+        The merge logic (all checks passing, --match-head-commit) lives in
+        somethingwithproof/.github and is tested there.
+        """
         workflow = yaml.safe_load(
             (ROOT / ".github/workflows/dependabot-auto-merge.yml").read_text()
         )
-        body = workflow["jobs"]["merge"]["steps"][0]["run"]
-        for case in [
-            "SUCCESS",
-            "PENDING",
-            "FAILURE",
-            "ERROR",
-            "CANCELLED",
-            "empty",
-        ]:
-            with self.subTest(case=case):
-                result, merge = self.run_with_mocks(
-                    ["bash", "-c", body], {"gh": MOCK_GH}, case
-                )
-                self.assertEqual(result.returncode, 0, result.stderr)
-                if case == "SUCCESS":
-                    self.assertIn("--match-head-commit", merge)
-                    index = merge.index("--match-head-commit")
-                    self.assertEqual(merge[index + 1], "a" * 40)
-                else:
-                    self.assertFalse(merge)
+        job = workflow["jobs"]["merge"]
+        self.assertRegex(
+            job["uses"],
+            r"^somethingwithproof/\.github/\.github/workflows/"
+            r"dependabot-auto-merge\.yml@[0-9a-f]{40}$",
+        )
+        self.assertEqual(workflow["permissions"], {})
+        self.assertEqual(
+            job["permissions"],
+            {"contents": "write", "pull-requests": "write", "checks": "read"},
+        )
+        self.assertNotIn("secrets", job)
 
     def test_credential_templates_are_private(self):
         """Credential-bearing scripts must be root-only and redact diffs."""
