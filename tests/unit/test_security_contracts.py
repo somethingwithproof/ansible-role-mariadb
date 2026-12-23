@@ -96,7 +96,12 @@ class SecurityContracts(unittest.TestCase):
         self.assertEqual(workflow["permissions"], {})
         self.assertEqual(
             job["permissions"],
-            {"contents": "write", "pull-requests": "write", "checks": "read"},
+            {
+                "contents": "write",
+                "pull-requests": "write",
+                "checks": "read",
+                "actions": "write",
+            },
         )
         self.assertNotIn("secrets", job)
 
